@@ -56,7 +56,12 @@ SUB_EXP_NAME=fp32_pin DTYPE_OVERRIDES=1 VERL_DSV41_OFFLOAD_PIN_MEMORY=1 bash she
 
 |变量|默认值|含义|
 |---|---|---|
-|STEPS|20|训练步数|
+|STEPS、SUB_EXP_NAME|20、v5|训练步数与日志标识|
+|TRAINER_MODE|sync|可改为 colocate_async|
+|EP_SIZE、EFSDP_SIZE|8、1|单机两者乘积应为 8|
+|ENABLE_FUSED_MC2、MEGAMOE_AUDIT|0、0|推理 MegaMoE 设为 2，审计设为 1 记录调用|
+|EP_DISPATCHER|all2all|训练 MegaMoE 设为 mega_moe，同时关闭动态批量、对齐到 1536|
+|FIXED_LENGTH|0|设为 1 让 all2all 也用相同的固定长度做对照|
 |DTYPE_OVERRIDES|0|设为 1 使用 FP32 主参数、梯度归约及 AdamWSwap 浮点状态。前向和推理副本仍使用 BF16，路由校正偏置保留 FP32|
 |VERL_DSV41_OFFLOAD_PIN_MEMORY|0|设为 1 锁页 CPU 参数分片，同时默认开启下面两个开关|
 |FSDP_TURBO_SINGLETON_PREFETCH|跟随锁页开关|EFSDP 为 1 时在 unshard 阶段提前拷贝专家参数，可单独设为 0 或 1|
@@ -65,6 +70,8 @@ SUB_EXP_NAME=fp32_pin DTYPE_OVERRIDES=1 VERL_DSV41_OFFLOAD_PIN_MEMORY=1 bash she
 |FSDP_TURBO_GRAD_D2H_STAGING_SLOT_MB|256|每槽容量，单位 MiB，默认总计每进程 1 GiB|
 |PREFETCH_FWD、PREFETCH_BWD|2、2|前向、反向预取深度|
 |UPDATE_PROFILE、PROFILE_STEP、PROFILE_RANKS|false、6、0|设为 true 时在指定步采集指定 rank，多个 rank 用逗号分隔|
+
+优先在 `ray_start.sh` 顶部集中设置实验开关。MegaMoE 需要匹配的 CANN 和算子，配置检查只能确认参数解析成功。
 
 AdamWSwap 在 NPU 上分批执行更新。FP32 模式关闭参数延迟回写，在更新前后检查 CPU 可训练分片、实际梯度和一阶、二阶矩，并检查融合更新输入。冻结的 Engram 表不在审计范围内，组步数计数器使用 NPU INT64。锁页内存不足时先检查参数和 Engram 的占用，减少中转槽数只能降低中转池占用。
 

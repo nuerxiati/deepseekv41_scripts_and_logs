@@ -213,7 +213,7 @@ ACTOR=(
     "${ACTOR_TURBO}.distributed.fsdp_plan.num_to_forward_prefetch=${PREFETCH_FWD:-2}"
     "${ACTOR_TURBO}.distributed.fsdp_plan.num_to_backward_prefetch=${PREFETCH_BWD:-2}"
     "+${ACTOR_TURBO}.distributed.ep_plan.apply_modules=['model.layers.{*}.ffn.experts']"
-    "+${ACTOR_TURBO}.distributed.ep_plan.dispatcher=all2all"
+    "+${ACTOR_TURBO}.distributed.ep_plan.dispatcher=${EP_DISPATCHER:-all2all}"
     actor_rollout_ref.actor.fsdp_config.reshard_after_forward=True
     actor_rollout_ref.actor.fsdp_config.entropy_checkpointing=True
     actor_rollout_ref.actor.entropy_from_logits_with_chunking=True
@@ -276,7 +276,7 @@ ROLLOUT=(
     actor_rollout_ref.rollout.agent.default_agent_loop=deepseek_v41_vl_single_turn
     actor_rollout_ref.rollout.checkpoint_engine.update_weights_bucket_megabytes=512
     "${VLLM_ADDITIONAL_CONFIG_ROOT}.mc2_comm_alg="
-    "${VLLM_ADDITIONAL_CONFIG_ROOT}.enable_fused_mc2=0"
+    "${VLLM_ADDITIONAL_CONFIG_ROOT}.enable_fused_mc2=${ENABLE_FUSED_MC2:-0}"
     "${ENGINE_LEGACY_OVERRIDES[@]}"
     "${ENGINE_ENGRAM_OVERRIDES[@]}"
     "${ENGINE_LOAD_OVERRIDES[@]}"

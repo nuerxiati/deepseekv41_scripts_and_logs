@@ -14,6 +14,17 @@ CANN_ENV="${CANN_ENV:-}"
 SHMEM_LIB="${SHMEM_LIB:-}"
 STEPS="${STEPS:-20}"
 SUB_EXP_NAME="${SUB_EXP_NAME:-v5}"
+export NNODES=1
+export TRAINER_MODE="${TRAINER_MODE:-sync}"
+export EP_SIZE="${EP_SIZE:-8}"
+export EFSDP_SIZE="${EFSDP_SIZE:-1}"
+export PREFETCH_FWD="${PREFETCH_FWD:-2}"
+export PREFETCH_BWD="${PREFETCH_BWD:-2}"
+# 推理 MegaMoE 用 2，训练 MegaMoE 用 mega_moe（自动切固定长度）
+export ENABLE_FUSED_MC2="${ENABLE_FUSED_MC2:-0}"
+export MEGAMOE_AUDIT="${MEGAMOE_AUDIT:-0}"
+export EP_DISPATCHER="${EP_DISPATCHER:-all2all}"
+export FIXED_LENGTH="${FIXED_LENGTH:-0}"
 export DTYPE_OVERRIDES="${DTYPE_OVERRIDES:-0}"
 export VERL_DSV41_OFFLOAD_PIN_MEMORY="${VERL_DSV41_OFFLOAD_PIN_MEMORY:-0}"
 export FSDP_TURBO_SINGLETON_PREFETCH="${FSDP_TURBO_SINGLETON_PREFETCH:-$VERL_DSV41_OFFLOAD_PIN_MEMORY}"
@@ -24,6 +35,19 @@ export UPDATE_PROFILE="${UPDATE_PROFILE:-false}"
 export PROFILE_STEP="${PROFILE_STEP:-6}"
 export PROFILE_RANKS="${PROFILE_RANKS:-0}"
 die() { echo "$*" >&2; exit 2; }
+for key in PREFETCH_FWD PREFETCH_BWD; do
+    [[ ${!key} =~ ^(0|[1-9][0-9]*)$ ]] || die "$key 必须为非负整数"
+done
+[[ $TRAINER_MODE == sync || $TRAINER_MODE == colocate_async ]] || die "训练模式错误"
+[[ $EP_SIZE =~ ^[1-9][0-9]*$ && $EFSDP_SIZE =~ ^[1-9][0-9]*$ ]] && (( EP_SIZE * EFSDP_SIZE == NNODES * 8 )) || die "EP × EFSDP 应等于总卡数"
+[[ $ENABLE_FUSED_MC2 =~ ^(0|2)$ && $EP_DISPATCHER =~ ^(all2all|mega_moe)$ ]] || die "MegaMoE 参数错误"
+[[ $FIXED_LENGTH =~ ^[01]$ && $MEGAMOE_AUDIT =~ ^[01]$ ]] || die "固定长度和审计开关只接受 0 或 1"
+[[ $MEGAMOE_AUDIT == 0 || $ENABLE_FUSED_MC2 == 2 ]] || die "推理审计需要 ENABLE_FUSED_MC2=2"
+if [[ $EP_DISPATCHER == mega_moe || $FIXED_LENGTH == 1 ]]; then
+    export USE_DYNAMIC_BSZ=False MY_ENV_DSV41_TND_ALIGNMENT=1536
+else
+    export USE_DYNAMIC_BSZ=True MY_ENV_DSV41_TND_ALIGNMENT=8
+fi
 for key in COMPONENTS_ROOT MODEL_PATH TRAIN_FILE TEST_FILE RAY_HEAD NIC LOG_PATH; do
     [[ -n "${!key}" ]] || die "请先填写 $key，参见 shell_v5/README.md"
 done
@@ -71,23 +95,19 @@ if [[ -n "$SHMEM_LIB" ]]; then export LD_LIBRARY_PATH="$SHMEM_LIB${LD_LIBRARY_PA
 export SKIP_MOE_PAD_TOKENS=0
 
 export NPUS_PER_NODE=8
-export NNODES=1
 export GEN_TP=1
 export GEN_DP=8
 export GEN_EP=8
 export CP_SIZE=1
 export FSDP_SIZE=8
-export EP_SIZE=8
 export SAMPLE_N=8
 export TRAIN_BSZ=8
 export MAX_PROMPT_LEN=1024
 export MAX_RESPONSE_LEN=512
 export MAX_PIXELS=331776
 export VERL_DSV41_MAX_IMAGE_PIXELS=${MAX_PIXELS}
-export TRAINER_MODE=sync
 export BALANCE_BATCH=True
 export USE_REMOVE_PADDING=True
-export USE_DYNAMIC_BSZ=True
 export ACTOR_PPO_MAX_TOKEN_LEN=2048
 export OPTIMIZER=AdamWSwap
 export OPTIMIZER_IMPL=fsdp_turbo.memory.swap_optimizer
@@ -100,7 +120,6 @@ export VERL_DSV41_MEM_SNAPSHOT_STEP=0
 export MY_ENV_DSV41_CP_PAD_MULTIPLE=8
 export MY_ENV_DSV41_CP_KEEP_TRAIN_MODE=1
 export MY_ENV_DSV41_CP_GATHER_OUTPUT=1
-export MY_ENV_DSV41_TND_ALIGNMENT=${MY_ENV_DSV41_TND_ALIGNMENT:-8}
 export MY_ENV_UPDATE_PROFILE=${MY_ENV_UPDATE_PROFILE:-1}
 export MY_ENV_FUSED_SINKHORN=${MY_ENV_FUSED_SINKHORN:-1}
 export MY_ENV_FUSED_MHC_POST=${MY_ENV_FUSED_MHC_POST:-1}
@@ -189,6 +208,7 @@ MODEL_SCRIPT="$SCRIPT_DIR/$EXP_NAME.sh"
 mkdir -p "$LOG_PATH"
 JOB_LOG_DIR=$(mktemp -d "$LOG_PATH/$EXP_NAME-$(date +%Y%m%d-%H%M%S)-$SUB_EXP_NAME-XXXXXX")
 export JOB_LOG_DIR
+if [[ $MEGAMOE_AUDIT == 1 ]]; then export MEGAMOE_AUDIT_DIR="$JOB_LOG_DIR"; else unset MEGAMOE_AUDIT_DIR; fi
 export VERL_DSV41_MEM_SNAPSHOT_DIR="$JOB_LOG_DIR"
 export MY_ENV_DSV41_LOG_FILE="$JOB_LOG_DIR/driver.log"
 export ASCEND_PROCESS_LOG_PATH="$JOB_LOG_DIR/plog/"
@@ -207,6 +227,11 @@ staging=$FSDP_TURBO_GRAD_D2H_STAGING
 slots=$FSDP_TURBO_GRAD_D2H_STAGING_SLOTS
 slot_mb=$FSDP_TURBO_GRAD_D2H_STAGING_SLOT_MB
 profile=$UPDATE_PROFILE
+prefetch=$PREFETCH_FWD/$PREFETCH_BWD
+ep=$EP_SIZE/$EFSDP_SIZE
+enable_fused_mc2=$ENABLE_FUSED_MC2
+dispatcher=$EP_DISPATCHER
+tnd_alignment=$MY_ENV_DSV41_TND_ALIGNMENT
 EOF
 
 if [[ ${CHECK_ONLY:-0} == 1 ]]; then
